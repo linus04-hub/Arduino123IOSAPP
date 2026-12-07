@@ -209,8 +209,13 @@ struct OverallPage: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 12) {
                     StatTile(title: "Fahrten", value: "\(totals.trips)")
                     StatTile(title: "Strecke", value: String(format: "%.0f km", totals.km))
-                    StatTile(title: "Ruhige Fahrt", value: session.map { String(format: "%.0f min", Double($0.steadyCount) * 0.25 / 60) } ?? "–",
-                             detail: "zählt für Kennfeld und Check")
+                    if lib.filter == .all {
+                        StatTile(title: "Ausgewertet", value: session.map { String(format: "%.0f min", Double($0.lambdaCount) * 0.25 / 60) } ?? "–",
+                                 detail: "alle Werte zählen")
+                    } else {
+                        StatTile(title: "Ruhige Fahrt", value: session.map { String(format: "%.0f min", Double($0.steadyCount) * 0.25 / 60) } ?? "–",
+                                 detail: lib.filter == .steady ? "Temperatur egal, zählt für Kennfeld und Check" : "zählt für Kennfeld und Check")
+                    }
                     StatTile(title: "Züge / Gasstöße", value: "\(totals.pulls) / \(totals.tipIns)")
                 }
                 if busy {
