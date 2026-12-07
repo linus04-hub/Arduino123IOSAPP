@@ -9,7 +9,7 @@ struct LogbookPage: View {
 
     var body: some View {
         let entries = lib.book.entries.sorted { $0.date > $1.date }
-        let effects = LogAnalysis.effects(entries: entries, stats: lib.allStats,
+        let effects = LogAnalysis.effects(entries: entries, stats: lib.allStats, filter: lib.filter,
                                           target: lib.targets.stage2, vehicle: lib.vehicle)
         HSplitView {
             List(entries, selection: $app.logID) { e in
@@ -80,7 +80,7 @@ struct LogEntryDetail: View {
                     if let fx = effect { EffectCard(effect: fx) }
                 }
                 Card(title: "Lambda je Bereich über die Zeit", symbol: "chart.xyaxis.line") {
-                    LambdaTrendChart(points: Trend.lambda(lib.allStats), entries: lib.book.entries, highlight: entry.id)
+                    LambdaTrendChart(points: Trend.lambda(lib.allStats, filter: lib.filter), entries: lib.book.entries, highlight: entry.id)
                         .frame(height: 260)
                 }
                 Card(title: "Leistung über die Zeit", symbol: "bolt.fill") {
@@ -106,7 +106,7 @@ struct EffectCard: View {
                 EmptyHint(text: fx.afterTrips == 0 ? "Seit der Änderung wurde noch nicht gefahren." : "Vor der Änderung gibt es keine Fahrten zum Vergleichen.",
                           symbol: "hourglass")
             } else {
-                Text("\(fx.beforeTrips) Fahrten vorher (ab \(Fmt.day(fx.beforeFrom))) gegen \(fx.afterTrips) Fahrten nachher (bis \(Fmt.day(min(fx.afterTo, Date())))). Nur ruhige Fahrt bei warmem Motor.")
+                Text("\(fx.beforeTrips) Fahrten vorher (ab \(Fmt.day(fx.beforeFrom))) gegen \(fx.afterTrips) Fahrten nachher (bis \(Fmt.day(min(fx.afterTo, Date())))). " + lib.filter.note)
                     .font(.caption).foregroundStyle(.secondary)
                 ViewThatFits(in: .horizontal) {
                     table(fx, targets: targets, chips: true)

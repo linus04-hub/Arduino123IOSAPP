@@ -10,12 +10,22 @@ struct SessionAnalysisView: View {
     var pulls: PullSummary? = nil
     var tipIns: TipInSummary? = nil
     var compact = false
+    /// Messreihe vom iPhone: dort ist "ruhige Fahrt" schon mit Temperatur erfasst
+    var phone = false
 
     @EnvironmentObject var lib: Library
     @State private var selected: DiagArea?
 
+    /// Die Messreihe so, wie der Filter sie verlangt
+    private var shown: TuningSession { session.filtered(lib.filter) }
+
+    /// Was "ruhige Fahrt" hier bedeutet
+    private var steadyText: String {
+        lib.filter == .steady && !phone ? "ruhige Fahrt, Temperatur egal" : "ruhige Fahrt bei warmem Motor"
+    }
+
     private var diagnosis: Diagnosis {
-        var input = DiagnosisInput(session: session)
+        var input = DiagnosisInput(session: shown)
         input.targets = lib.targets
         input.jets = lib.book.setup.jets
         input.idleTargetRPM = UserDefaults.standard.double(forKey: "idleTargetRPM").nonZero ?? 850
@@ -28,12 +38,12 @@ struct SessionAnalysisView: View {
         let d = diagnosis
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
-                CheckCard(diagnosis: d, selected: $selected)
+                CheckCard(diagnosis: d, selected: $selected, steadyText: steadyText)
                     .frame(width: 400)
-                KennfeldCard(session: session)
+                KennfeldCard(session: shown, steadyText: steadyText)
             }
             if let f = d.findings.first(where: { $0.area == selected }) ?? d.findings.first(where: { $0.severity >= .warn }) {
-                FindingDetailCard(finding: f, session: session)
+                FindingDetailCard(finding: f, session: shown)
             }
             if !d.plan.isEmpty {
                 Card(title: "In dieser Reihenfolge", symbol: "list.number") {
@@ -52,11 +62,14 @@ struct SessionAnalysisView: View {
             if !compact {
                 HStack(alignment: .top, spacing: 14) {
                     Card(title: "Verteilung je Bereich", symbol: "chart.bar.xaxis") {
-                        DistributionChart(session: session, targets: lib.targets)
+                        DistributionChart(session: shown, targets: lib.targets,
+                                          emptyText: lib.filter == .all
+                                            ? "Die Verteilung gibt es nur für ruhige Fahrt. Oben unter „Werte“ umstellen."
+                                            : nil)
                             .frame(height: 230)
                     }
                     Card(title: "Lambda über Drehzahl", symbol: "circle.grid.cross") {
-                        ScatterChart(session: session)
+                        ScatterChart(session: shown)
                             .frame(height: 230)
                     }
                 }
@@ -74,6 +87,7 @@ extension Double {
 struct CheckCard: View {
     let diagnosis: Diagnosis
     @Binding var selected: DiagArea?
+    var steadyText = "ruhige Fahrt bei warmem Motor"
 
     var body: some View {
         Card(title: "Gemisch-Check", symbol: "stethoscope") {
@@ -86,7 +100,7 @@ struct CheckCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(String(format: "%.0f min ausgewertet", diagnosis.seconds / 60)
-                 + (diagnosis.steady ? ", nur ruhige Fahrt bei warmem Motor" : ", alle Werte"))
+                 + (diagnosis.steady ? ", nur " + steadyText : ", alle Werte"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             VStack(spacing: 0) {
@@ -212,6 +226,7 @@ struct FindingDetailCard: View {
 // ── Kennfeld mit Umschalter ──
 struct KennfeldCard: View {
     let session: TuningSession
+    var steadyText = "ruhige Fahrt bei warmem Motor"
     @EnvironmentObject var lib: Library
     @AppStorage("mac.mapMode") private var mode: MapMode = .delta
     @AppStorage("mac.mapSteady") private var steadyOnly = true
@@ -260,10 +275,10 @@ struct KennfeldCard: View {
 
     @ViewBuilder private var steadyToggle: some View {
         if session.steadyCells != nil {
-            Toggle("Nur ruhige Fahrt, Motor warm", isOn: $steadyOnly)
+            Toggle("Nur " + steadyText, isOn: $steadyOnly)
                 .toggleStyle(.checkbox)
                 .fixedSize()
-                .help("Nur Werte bei gleichmäßiger Fahrt und warmem Motor. Gasstöße, Schub und Kaltlauf fallen raus.")
+                .help("Nur Werte bei gleichmäßiger Fahrt. Gasstöße und Schub fallen raus.")
         }
     }
 
@@ -292,6 +307,7 @@ struct KennfeldCard: View {
 struct DistributionChart: View {
     let session: TuningSession
     let targets: MixtureTargets
+    var emptyText: String? = nil
 
     struct Bin: Identifiable {
         var regime: Regime
@@ -303,7 +319,7 @@ struct DistributionChart: View {
     var body: some View {
         let bins = makeBins()
         if bins.isEmpty {
-            EmptyHint(text: "Noch keine Verteilung. Sie wird ab App-Version 2.0 mitgeschrieben.", symbol: "chart.bar")
+            EmptyHint(text: emptyText ?? "Noch keine Verteilung. Sie entsteht aus ruhiger Fahrt.", symbol: "chart.bar")
         } else {
             Chart(bins) { b in
                 LineMark(x: .value("λ", b.lambda), y: .value("Anteil", b.share))

@@ -38,8 +38,8 @@ struct OverviewView: View {
                         if last30.isEmpty {
                             EmptyHint(text: "Keine Fahrten in den letzten 30 Tagen.")
                         } else {
-                            RegimeTable(regimes: Aggregate.regimes(last30, steady: true), targets: lib.targets)
-                            Text("Nur ruhige Fahrt bei warmem Motor. Genauer: Gesamtauswertung.")
+                            RegimeTable(regimes: Aggregate.regimes(last30, filter: lib.filter), targets: lib.targets)
+                            Text(lib.filter.note + " Genauer: Gesamtauswertung.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -49,9 +49,9 @@ struct OverviewView: View {
                     .frame(width: 430)
                 }
                 Card(title: "Lambda je Bereich über die Zeit", symbol: "chart.xyaxis.line") {
-                    LambdaTrendChart(points: Trend.lambda(all), entries: lib.book.entries)
+                    LambdaTrendChart(points: Trend.lambda(all, filter: lib.filter), entries: lib.book.entries)
                         .frame(height: 260)
-                    Text("Ein Punkt je Fahrt, nur ruhige Fahrt bei warmem Motor. Orange Linien: Einträge im Logbuch.")
+                    Text("Ein Punkt je Fahrt. " + lib.filter.note + " Orange Linien: Einträge im Logbuch.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Card(title: "Letzte Fahrten", symbol: "list.bullet") {
@@ -134,6 +134,14 @@ struct IssuesList: View {
         if let v = Aggregate.mean(recent, { $0.voltageRunning }), v < 13.2 {
             out.append(Item(id: "v", severity: .warn, text: String(format: "Bordnetz während der Fahrt nur %.1f V", v)))
         }
+        // Temperatursensor liefert nichts Brauchbares: dann bleibt "Motor warm" nie erfüllt
+        let calm = recent.reduce(0) { $0 + $1.calmRegimes.values.reduce(0) { $0 + $1.seconds } }
+        let warm = recent.reduce(0) { $0 + $1.steadyRegimes.values.reduce(0) { $0 + $1.seconds } }
+        if calm >= 300 && warm < calm * 0.15 {
+            let tip = lib.filter == .steadyWarm ? " Oben unter „Werte“ auf „Ruhige Fahrt, Temperatur egal“ stellen." : ""
+            out.append(Item(id: "temp", severity: lib.filter == .steadyWarm ? .warn : .info,
+                            text: "Kaum ruhige Fahrt mit warmem Motor: Öltemperatur fehlt oder bleibt unter 60 °C." + tip))
+        }
         return out
     }
 }
@@ -146,7 +154,7 @@ struct LambdaTrendChart: View {
 
     var body: some View {
         if points.isEmpty {
-            EmptyHint(text: "Noch keine Werte. Sie entstehen aus ruhiger Fahrt bei warmem Motor.", symbol: "chart.xyaxis.line")
+            EmptyHint(text: "Noch keine Werte. Liefert der Temperatursensor nichts, oben unter „Werte“ umstellen.", symbol: "chart.xyaxis.line")
         } else {
             Chart {
                 ForEach(entries) { e in
@@ -218,7 +226,7 @@ struct OverallPage: View {
             }
             .padding(20)
         }
-        .task(id: "\(app.period.rawValue)|\(lib.revision)|\(lib.trips.count)") {
+        .task(id: "\(app.period.rawValue)|\(lib.revision)|\(lib.trips.count)|\(lib.filter.rawValue)") {
             busy = true
             session = await lib.aggregate(period, name: app.period.title)
             busy = false
@@ -307,7 +315,11 @@ struct SessionsPage: View {
                             PageHeader(title: s.name, subtitle: "seit " + Fmt.date(s.created)
                                        + String(format: " · %.0f min, davon %.0f min ruhig", Double(s.lambdaCount) * 0.25 / 60,
                                                 Double(s.steadyCount) * 0.25 / 60))
-                            SessionAnalysisView(session: s)
+                            SessionAnalysisView(session: s, phone: true)
+                            if lib.filter == .steady {
+                                Text("Messreihen vom iPhone: „ruhige Fahrt“ wurde dort mit warmem Motor erfasst. Ohne Temperatur geht es nur bei Fahrten und in der Gesamtauswertung.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         .padding(20)
                     }

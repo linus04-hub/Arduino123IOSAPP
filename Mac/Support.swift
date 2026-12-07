@@ -17,6 +17,13 @@ struct MacSettingsView: View {
     var body: some View {
         TabView {
             Form {
+                Section("Welche Werte zählen") {
+                    Picker("Gemisch auswerten mit", selection: $lib.filter) {
+                        ForEach(DataFilter.allCases) { f in Text(f.title).tag(f) }
+                    }
+                    Text(lib.filter.help)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Ziel-Lambda") {
                     target("Leerlauf", $idle)
                     target("Teillast", $stage1)
@@ -140,11 +147,14 @@ enum Snapshot {
             ("07-zuege", { app.pullSelection = []; app.page = .pulls }),
             ("08-gasstoesse", { app.page = .tipIns }),
             ("09-logbuch", { app.logID = jet?.id; app.page = .logbook }),
-            ("10-tankbuch", { app.page = .fuel })
+            ("10-tankbuch", { app.page = .fuel }),
+            ("11-filter-alle", { lib.filter = .all; app.period = .sinceChange; app.page = .overall }),
+            ("12-filter-ruhig", { lib.filter = .steady; app.page = .overview })
         ]
+        let savedFilter = lib.filter
         for (name, action) in steps {
             action()
-            await wait(name == "02-fahrt" || name.hasPrefix("03") || name.hasPrefix("09") ? 6 : 3.5)
+            await wait(name == "02-fahrt" || name.hasPrefix("03") || name.hasPrefix("09") || name.hasPrefix("11") ? 6 : 3.5)
             if name == "02-fahrt" {
                 app.snapshotHover = 600
                 app.snapshotSelection = 540...780
@@ -152,6 +162,7 @@ enum Snapshot {
             }
             log += capturePages(name, dir: dir)
         }
+        lib.filter = savedFilter
         try? log.write(to: dir.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
         NSApp.terminate(nil)
     }

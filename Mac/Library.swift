@@ -77,6 +77,11 @@ final class Library: ObservableObject {
     @Published var sync: SyncState = .idle
     @Published private(set) var lastSync: Date?
     @Published private(set) var revision = 0                      // zaehlt bei jedem Neuladen hoch
+    /// Welche Werte in die Gemisch-Auswertung eingehen (Einstellung, gilt für alle Seiten)
+    @Published var filter: DataFilter =
+        DataFilter(rawValue: UserDefaults.standard.string(forKey: DataFilter.key) ?? "") ?? .steadyWarm {
+        didSet { UserDefaults.standard.set(filter.rawValue, forKey: DataFilter.key) }
+    }
 
     private var demoRows: [String: [TripRow]] = [:]
     private var rowCache: [String: [TripRow]] = [:]
@@ -326,7 +331,8 @@ final class Library: ObservableObject {
     /// Alle Fahrten im Zeitraum als eine Messreihe
     func aggregate(_ p: Period, name: String) async -> TuningSession {
         let list = trips.filter { p.contains($0.summary.start) }
-        let key = "\(revision)|\(p.from?.timeIntervalSince1970 ?? 0)|\(p.to?.timeIntervalSince1970 ?? 0)|\(list.count)"
+        let f = filter
+        let key = "\(revision)|\(f.rawValue)|\(p.from?.timeIntervalSince1970 ?? 0)|\(p.to?.timeIntervalSince1970 ?? 0)|\(list.count)"
         if var s = aggregateCache[key] {
             s.name = name
             return s
@@ -336,10 +342,10 @@ final class Library: ObservableObject {
             var s = TuningSession(name: name)
             for t in list.reversed() {
                 let rows = demoCopy[t.id] ?? t.csv.map { Self.readRows($0) } ?? []
-                s.add(rows: rows)
+                s.add(rows: rows, ignoreTemp: f.ignoresTemp)
             }
             if let first = list.last { s.created = first.summary.start }
-            return s
+            return s.filtered(f)
         }.value
         s.name = name
         aggregateCache[key] = s

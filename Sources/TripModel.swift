@@ -89,8 +89,9 @@ extension TripRow {
 
 extension TuningSession {
     /// Zeilen einer Fahrt einrechnen. Ruhige Fahrt wird wie live erkannt,
-    /// je Fahrt mit eigenem Zaehler.
-    mutating func add(rows: [TripRow]) {
+    /// je Fahrt mit eigenem Zaehler. `ignoreTemp`: Oeltemperatur weglassen,
+    /// dann zaehlt ruhige Fahrt auch ohne warmen Motor (Sensor defekt).
+    mutating func add(rows: [TripRow], ignoreTemp: Bool = false) {
         var steady = SteadyTracker()
         var lastT = -1.0
         for r in rows {
@@ -99,14 +100,14 @@ extension TuningSession {
             lastT = r.t
             let calm = steady.push(t: r.t, rpm: r.rpm, map: r.map)
             add(SessionPoint(lambda: r.lambdaValid, rpm: r.rpm, map: r.map, advance: r.advance,
-                             oilT: r.oilT, speed: r.speed, steady: calm))
+                             oilT: ignoreTemp ? nil : r.oilT, speed: r.speed, steady: calm))
         }
     }
 
     /// Messreihe aus einer oder mehreren Fahrten
-    static func from(rows: [TripRow], name: String) -> TuningSession {
+    static func from(rows: [TripRow], name: String, ignoreTemp: Bool = false) -> TuningSession {
         var s = TuningSession(name: name)
-        s.add(rows: rows)
+        s.add(rows: rows, ignoreTemp: ignoreTemp)
         return s
     }
 }

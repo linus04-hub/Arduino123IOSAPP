@@ -259,7 +259,7 @@ struct RegimeStat: Codable, Hashable {
 }
 
 struct TripStats: Codable, Identifiable {
-    static let version = 2
+    static let version = 3
 
     var id: String
     var version = TripStats.version
@@ -269,6 +269,7 @@ struct TripStats: Codable, Identifiable {
     var runningSeconds = 0.0
     var regimes: [String: RegimeStat] = [:]         // alle Werte mit Drehzahl und Saugrohrdruck
     var steadyRegimes: [String: RegimeStat] = [:]   // nur ruhige Fahrt bei warmem Motor
+    var calmRegimes: [String: RegimeStat] = [:]     // nur ruhige Fahrt, Oeltemperatur egal
     var lambdaMean: Double?
     var rpmMax: Double?
     var speedMax: Double?
@@ -288,6 +289,15 @@ struct TripStats: Codable, Identifiable {
 
     func regime(_ r: Regime, steady: Bool) -> RegimeStat? {
         (steady ? steadyRegimes : regimes)[r.rawValue]
+    }
+
+    /// Bereiche so, wie der Filter es verlangt
+    func regimes(_ f: DataFilter) -> [String: RegimeStat] {
+        switch f {
+        case .steadyWarm: return steadyRegimes
+        case .steady: return calmRegimes
+        case .all: return regimes
+        }
     }
 
     static func compute(summary: TripSummary, rows: [TripRow]) -> TripStats {
@@ -339,6 +349,12 @@ struct TripStats: Codable, Identifiable {
                     st.seconds += dt
                     if let l = lam { st.lambdaSum += l; st.lambdaN += 1 }
                     s.regimes[g] = st
+                    if calm {
+                        var cs = s.calmRegimes[g] ?? RegimeStat()
+                        cs.seconds += dt
+                        if let l = lam { cs.lambdaSum += l; cs.lambdaN += 1 }
+                        s.calmRegimes[g] = cs
+                    }
                     if calm && (r.oilT ?? 100) >= TuningSession.warmOilT {
                         var ss = s.steadyRegimes[g] ?? RegimeStat()
                         ss.seconds += dt
@@ -390,9 +406,13 @@ struct Period: Hashable {
 
 enum Aggregate {
     static func regimes(_ stats: [TripStats], steady: Bool) -> [String: RegimeStat] {
+        regimes(stats, filter: steady ? .steadyWarm : .all)
+    }
+
+    static func regimes(_ stats: [TripStats], filter: DataFilter) -> [String: RegimeStat] {
         var out: [String: RegimeStat] = [:]
         for s in stats {
-            for (k, v) in (steady ? s.steadyRegimes : s.regimes) {
+            for (k, v) in s.regimes(filter) {
                 var a = out[k] ?? RegimeStat()
                 a.add(v)
                 out[k] = a
@@ -442,13 +462,15 @@ struct TrendPoint: Hashable, Identifiable {
 }
 
 enum Trend {
-    /// Mittleres Lambda je Bereich und Fahrt, nur ruhige Fahrt mit mindestens `minSeconds`
-    static func lambda(_ stats: [TripStats], regimes: [Regime] = [.idle, .cruise, .transition, .fullLow, .fullHigh],
+    /// Mittleres Lambda je Bereich und Fahrt, Werte nach `filter`, mindestens `minSeconds`
+    static func lambda(_ stats: [TripStats], filter: DataFilter = .steadyWarm,
+                       regimes: [Regime] = [.idle, .cruise, .transition, .fullLow, .fullHigh],
                        minSeconds: Double = 10) -> [TrendPoint] {
         var out: [TrendPoint] = []
         for s in stats.sorted(by: { $0.start < $1.start }) {
+            let all = s.regimes(filter)
             for r in regimes {
-                guard let st = s.steadyRegimes[r.rawValue], st.seconds >= minSeconds, let l = st.lambda else { continue }
+                guard let st = all[r.rawValue], st.seconds >= minSeconds, let l = st.lambda else { continue }
                 out.append(TrendPoint(date: s.start, series: r.title, value: l))
             }
         }
@@ -498,7 +520,7 @@ enum LogAnalysis {
     /// Je Logbuch-Eintrag: bis zu `window` vorher (hoechstens bis zum vorigen Eintrag)
     /// gegen bis zu `window` nachher (hoechstens bis zum naechsten Eintrag)
     static func effects(entries: [LogEntry], stats: [TripStats], window: Double = 30 * 86_400,
-                        target: Double, vehicle: Vehicle) -> [LogEffect] {
+                        filter: DataFilter = .steadyWarm, target: Double, vehicle: Vehicle) -> [LogEffect] {
         let sorted = entries.sorted { $0.date < $1.date }
         var out: [LogEffect] = []
         for (i, e) in sorted.enumerated() {
@@ -517,8 +539,8 @@ enum LogAnalysis {
                 guard t.count >= 3 else { return nil }
                 return Double(t.filter { $0.verdict == .lean }.count) / Double(t.count)
             }
-            out.append(LogEffect(entry: e, before: Aggregate.regimes(b, steady: true),
-                                 after: Aggregate.regimes(a, steady: true),
+            out.append(LogEffect(entry: e, before: Aggregate.regimes(b, filter: filter),
+                                 after: Aggregate.regimes(a, filter: filter),
                                  beforeTrips: b.count, afterTrips: a.count,
                                  beforePower: power(b), afterPower: power(a),
                                  beforeTipLean: lean(b), afterTipLean: lean(a),
@@ -620,6 +642,60 @@ enum PowerSanity {
     static func ok(_ kW: Double?) -> Double? {
         guard let k = kW, k > 0, k <= maxKW else { return nil }
         return k
+    }
+}
+
+// ── Filter ───────────────────────────────────────────────────────
+
+/// Welche Werte in die Gemisch-Auswertung eingehen. Ohne funktionierenden
+/// Temperatursensor bleibt "Motor warm" nie erfüllt, dann hilft "Ruhige Fahrt".
+enum DataFilter: String, CaseIterable, Identifiable, Codable {
+    case steadyWarm     // ruhige Fahrt, Motor warm (Öl ab 60 °C)
+    case steady         // ruhige Fahrt, Öltemperatur egal
+    case all            // alle Werte
+
+    static let key = "mac.filter"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .steadyWarm: return "Ruhige Fahrt, Motor warm"
+        case .steady: return "Ruhige Fahrt, Temperatur egal"
+        case .all: return "Alle Werte"
+        }
+    }
+
+    /// Fußnote unter Tabellen und Diagrammen
+    var note: String {
+        switch self {
+        case .steadyWarm: return "Nur ruhige Fahrt bei warmem Motor."
+        case .steady: return "Nur ruhige Fahrt, Öltemperatur nicht beachtet."
+        case .all: return "Alle Werte, auch Gasstöße, Schub und Kaltlauf."
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .steadyWarm: return "Gleichmäßige Fahrt und Öl ab 60 °C. Am genauesten, braucht den Temperatursensor."
+        case .steady: return "Gleichmäßige Fahrt, die Öltemperatur zählt nicht. Für Fahrten ohne Temperatursensor."
+        case .all: return "Jeder Messwert zählt. Gasstöße und Kaltlauf verschieben das Bild."
+        }
+    }
+
+    /// Beim Einrechnen von Fahrten die Öltemperatur weglassen
+    var ignoresTemp: Bool { self == .steady }
+}
+
+extension TuningSession {
+    /// Für die Anzeige: bei "Alle Werte" ohne die Auswahl ruhiger Fahrt
+    /// (dann rechnen Gemisch-Check, Kennfeld und Vergleich mit allen Werten)
+    func filtered(_ f: DataFilter) -> TuningSession {
+        guard f == .all else { return self }
+        var s = self
+        s.steadyCells = nil
+        s.hist = nil
+        return s
     }
 }
 

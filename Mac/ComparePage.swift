@@ -56,7 +56,7 @@ struct ComparePage: View {
     }
 
     private var key: String {
-        "\(String(describing: app.compareA))|\(String(describing: app.compareB))|\(lib.revision)"
+        "\(String(describing: app.compareA))|\(String(describing: app.compareB))|\(lib.revision)|\(lib.filter.rawValue)"
     }
 
     private func picker(_ label: String, _ sel: Binding<SourceChoice?>) -> some View {
@@ -100,7 +100,7 @@ struct ComparePage: View {
         let title = options.first { $0.choice == c }?.title ?? ""
         switch c {
         case .session(let id):
-            return lib.sessions.first { $0.id == id }
+            return lib.sessions.first { $0.id == id }?.filtered(lib.filter)
         case .period(let p):
             return await lib.aggregate(p.period(lib.book), name: title)
         case .before(let id), .after(let id):
@@ -154,7 +154,7 @@ struct ComparePage: View {
                         .monospacedDigit()
                     }
                 }
-                Text("Grün: B liegt näher am Ziel als A. Rot: weiter weg." + (steady ? " Nur ruhige Fahrt bei warmem Motor." : ""))
+                Text("Grün: B liegt näher am Ziel als A. Rot: weiter weg. " + (steady ? lib.filter.note : DataFilter.all.note))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Card(title: "Lambda über Drehzahl", symbol: "chart.xyaxis.line") {

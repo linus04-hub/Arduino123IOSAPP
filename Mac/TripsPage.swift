@@ -76,7 +76,6 @@ struct TripAnalysisView: View {
     @State private var selection: ClosedRange<Double>?
     @State private var cursor = TripCursor()
     @State private var route: [RouteSegment] = []
-    @State private var steadyRegimes = false
 
     private var full: ClosedRange<Double> { 0...max(1, rows.last?.t ?? 1) }
 
@@ -102,9 +101,10 @@ struct TripAnalysisView: View {
                             }
                         }
                         if let st = stats {
-                            Card(title: "Gemisch je Bereich", symbol: "chart.bar.doc.horizontal",
-                                 trailing: AnyView(Toggle("nur ruhige Fahrt", isOn: $steadyRegimes).toggleStyle(.checkbox))) {
-                                RegimeTable(regimes: steadyRegimes ? st.steadyRegimes : st.regimes, targets: lib.targets)
+                            Card(title: "Gemisch je Bereich", symbol: "chart.bar.doc.horizontal") {
+                                RegimeTable(regimes: st.regimes(lib.filter), targets: lib.targets)
+                                Text(lib.filter.note + " Umstellen oben unter „Werte“.")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: route.isEmpty ? .infinity : 520)
                         }
@@ -120,6 +120,15 @@ struct TripAnalysisView: View {
             .padding(20)
         }
         .task(id: trip.id) { await load() }
+        .onChange(of: lib.filter) { _, f in
+            let r = rows
+            Task {
+                let s = await Task.detached(priority: .userInitiated) {
+                    TuningSession.from(rows: r, name: "Fahrt", ignoreTemp: f.ignoresTemp)
+                }.value
+                session = s
+            }
+        }
         .onChange(of: app.snapshotHover) { _, v in cursor.hover = v }
         .onChange(of: app.snapshotSelection) { _, v in selection = v }
     }
@@ -129,9 +138,10 @@ struct TripAnalysisView: View {
         let r = await lib.rows(trip)
         let summary = trip.summary
         let targets = lib.targets
+        let ignoreTemp = lib.filter.ignoresTemp
         let result = await Task.detached(priority: .userInitiated) { () -> (TripStats, TuningSession, [RouteSegment]) in
             (TripStats.compute(summary: summary, rows: r),
-             TuningSession.from(rows: r, name: "Fahrt"),
+             TuningSession.from(rows: r, name: "Fahrt", ignoreTemp: ignoreTemp),
              RouteBuilder.segments(r, targets: targets))
         }.value
         rows = r
@@ -366,7 +376,8 @@ struct SelectionCard: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if showCheck {
-                SessionAnalysisView(session: TuningSession.from(rows: slice, name: "Auswahl"), compact: true)
+                SessionAnalysisView(session: TuningSession.from(rows: slice, name: "Auswahl",
+                                                                ignoreTemp: lib.filter.ignoresTemp), compact: true)
             }
         }
     }

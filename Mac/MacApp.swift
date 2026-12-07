@@ -218,6 +218,16 @@ struct RootView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Menu {
+                    Picker("Werte", selection: $lib.filter) {
+                        ForEach(DataFilter.allCases) { f in Text(f.title).tag(f) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label("Werte: " + lib.filter.title, systemImage: "line.3.horizontal.decrease.circle")
+                        .labelStyle(.titleAndIcon)
+                }
+                .help("Welche Werte in die Gemisch-Auswertung eingehen. " + lib.filter.help)
                 if lib.pending > 0 {
                     ProgressView()
                         .controlSize(.small)

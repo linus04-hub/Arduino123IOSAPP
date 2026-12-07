@@ -97,6 +97,26 @@ check(Period.last(days: 7, now: now).contains(now.addingTimeInterval(-86_400)), 
 check(!Period(from: now, to: nil).contains(now.addingTimeInterval(-1)), "Zeitraum nicht enthalten")
 check(TimeText.duration(3720) == "1:02 h" && TimeText.clock(75) == "1:15", "Zeit als Text")
 
+// Filter: Temperatursensor kaputt (Öl bleibt kalt)
+func secs(_ r: [String: RegimeStat]) -> Double { r.values.reduce(0) { $0 + $1.seconds } }
+check(stats.allSatisfy { secs($0.calmRegimes) >= secs($0.steadyRegimes) - 0.001 }, "ruhige Fahrt umfasst ruhige Fahrt warm")
+check(stats.allSatisfy { secs($0.regimes) >= secs($0.calmRegimes) - 0.001 }, "alle Werte umfassen ruhige Fahrt")
+let probe = demo.trips[demo.trips.count / 2]
+let coldRows = probe.rows.map { r -> TripRow in var x = r; x.oilT = 20; return x }
+let coldStats = TripStats.compute(summary: probe.summary, rows: coldRows)
+check(coldStats.steadyRegimes.isEmpty, "kalt: nichts gilt als warm")
+check(secs(coldStats.calmRegimes) > 60, "kalt: ruhige Fahrt trotzdem da: \(secs(coldStats.calmRegimes))")
+check(Aggregate.regimes([coldStats], filter: .steady)["cruise"]?.lambda != nil, "kalt: Teillast mit Filter ruhige Fahrt")
+let coldWarm = TuningSession.from(rows: coldRows, name: "kalt")
+let coldCalm = TuningSession.from(rows: coldRows, name: "kalt", ignoreTemp: true)
+check(!coldWarm.hasSteady && coldCalm.hasSteady, "Messreihe: ohne Temperatur gibt es ruhige Fahrt")
+check(coldCalm.lambdaCount == coldWarm.lambdaCount, "alle Werte gleich, egal ob Temperatur")
+let allView = coldCalm.filtered(.all)
+check(allView.steadyCells == nil && allView.hist == nil && coldCalm.filtered(.steady).hasSteady, "Filter alle Werte entfernt ruhige Fahrt")
+check(!Trend.lambda([coldStats], filter: .steady).isEmpty && Trend.lambda([coldStats]).isEmpty, "Verlauf je Filter")
+let fxCold = LogAnalysis.effects(entries: demo.book.entries, stats: stats, filter: .steady, target: 0.88, vehicle: Vehicle())
+check(fxCold.count == 3, "Wirkung mit Filter")
+
 // Texte
 check(SignedText.of(-0.0004, 3) == "±0.000" && SignedText.of(0.012, 2) == "+0.01" && SignedText.of(-0.07, 2) == "-0.07", "Vorzeichen")
 let base = demo.book.entries.min { $0.date < $1.date }!
