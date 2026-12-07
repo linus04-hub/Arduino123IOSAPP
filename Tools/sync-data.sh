@@ -45,12 +45,13 @@ trap 'rm -f "$J"; rmdir "$BASE/sync.lock" 2>/dev/null' EXIT
 # ── Was liegt auf dem iPhone? ──
 list_files() {
     xcrun devicectl device info files --device "$UDID" --domain-type appDataContainer \
-        --domain-identifier "$BUNDLE" "$@" --json-output "$J" >> "$LOG" 2>&1
+        --domain-identifier "$BUNDLE" "$@" --json-output "$J" > /dev/null 2>> "$LOG"
 }
 if ! list_files --username mobile && ! list_files; then
     log "${NAME:-iPhone} nicht erreichbar"
     exit 2
 fi
+cp "$J" "$BASE/sync-liste.json" 2>/dev/null   # letzte Dateiliste, zum Nachsehen
 
 # Liste: entfernter Pfad <TAB> Pfad hier. Nur Neues oder Geändertes.
 LIST=$(python3 - "$J" "$DEST" <<'EOF'
@@ -59,20 +60,39 @@ data = json.load(open(sys.argv[1]))
 dest = sys.argv[2]
 found = {}
 
+PATH_KEYS = ("relativePath", "path", "name", "url", "fileName")
+
+def own_path(o):
+    for k in PATH_KEYS:
+        v = o.get(k)
+        if isinstance(v, str) and (v.endswith(".csv") or v.endswith(".json")):
+            return v
+    return None
+
+def size_of(o, depth=0):
+    # Groesse im Eintrag selbst oder in seinen Unterobjekten (z. B. "metadata"),
+    # aber nicht in einem anderen Datei-Eintrag. Erst die naheliegenden Namen.
+    nums = {k: v for k, v in o.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    for k in ("size", "fileSize", "length", "byteCount", "sizeInBytes"):
+        if k in nums:
+            return int(nums[k])
+    for k, v in nums.items():
+        kl = k.lower()
+        if ("size" in kl or "bytes" in kl) and "alloc" not in kl and "disk" not in kl:
+            return int(v)
+    if depth < 2:
+        for v in o.values():
+            if isinstance(v, dict) and own_path(v) is None:
+                s = size_of(v, depth + 1)
+                if s is not None:
+                    return s
+    return None
+
 def walk(o):
     if isinstance(o, dict):
-        path = None
-        for k in ("relativePath", "path", "name", "url", "fileName"):
-            v = o.get(k)
-            if isinstance(v, str) and (v.endswith(".csv") or v.endswith(".json")):
-                path = v
-                break
+        path = own_path(o)
         if path:
-            size = None
-            for k in ("size", "fileSize", "length"):
-                if isinstance(o.get(k), (int, float)):
-                    size = int(o[k])
-                    break
+            size = size_of(o)
             if path not in found or found[path] is None:
                 found[path] = size
         for v in o.values():
@@ -133,7 +153,7 @@ EOF
 
 copy_one() {
     xcrun devicectl device copy from --device "$UDID" --domain-type appDataContainer \
-        --domain-identifier "$BUNDLE" "$@" >> "$LOG" 2>&1
+        --domain-identifier "$BUNDLE" "$@" > /dev/null 2>> "$LOG"
 }
 
 # Liste nicht lesbar: Aufbau ins Protokoll (zum Nachbessern) und ganze Ordner holen

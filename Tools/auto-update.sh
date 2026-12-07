@@ -10,7 +10,9 @@
 #   3. meldet das Ergebnis als Mitteilung auf dem Mac
 #   4. baut bei neuer Version auch die Mac-App „Citroën Analyse“ nach ~/Applications
 #   5. holt die Daten vom iPhone für die Mac-App (sync-data.sh)
-# Die App auf dem iPhone wird nur bei Bedarf ersetzt.
+# Die App auf dem iPhone wird nur bei Bedarf ersetzt. Fehlt das iPhone im Profil
+# (z. B. nach neuer Anmeldung in Xcode), wird es beim Bauen bei Apple angemeldet.
+# Fehlermeldungen nennen den Grund (abgemeldet, nicht erreichbar, Profil …).
 #
 # Von Hand sofort ausführen:  FORCE=1 bash ~/.citroen-auto/auto-update.sh
 # Protokoll:                   ~/.citroen-auto/auto.log
@@ -139,19 +141,56 @@ fi
 log "Starte: $REASON"
 
 # ── 3. Bauen ──
-log "Baue …"
-xcodebuild -quiet \
-    -project "$REPO/$APP.xcodeproj" \
-    -scheme "$APP" \
-    -configuration Release \
-    -destination 'generic/platform=iOS' \
-    -derivedDataPath "$BASE/build" \
-    -allowProvisioningUpdates \
-    -allowProvisioningDeviceRegistration \
-    build >> "$LOG" 2>&1 || fail "Bauen fehlgeschlagen, siehe ~/.citroen-auto/auto.log"
-
 APP_PATH="$BASE/build/Build/Products/Release-iphoneos/$APP.app"
+OUT="$BASE/letzte-ausgabe.txt"
+
+build_ios() {
+    xcodebuild -quiet \
+        -project "$REPO/$APP.xcodeproj" \
+        -scheme "$APP" \
+        -configuration Release \
+        -destination "$1" \
+        -destination-timeout 60 \
+        -derivedDataPath "$BASE/build" \
+        -allowProvisioningUpdates \
+        -allowProvisioningDeviceRegistration \
+        build > "$OUT" 2>&1
+    local rc=$?
+    cat "$OUT" >> "$LOG"
+    return $rc
+}
+
+# Steht das iPhone im Profil, das in die App eingebettet wurde?
+in_profile() {
+    security cms -D -i "$APP_PATH/embedded.mobileprovision" 2>/dev/null | grep -q "<string>$UDID</string>"
+}
+
+build_failed() {
+    if grep -q "Unable to find a destination" "$OUT"; then
+        fail "${NAME:-iPhone} nicht erreichbar. Gleiches WLAN, entsperrt? Nächster Versuch in 1 h."
+    fi
+    if grep -q "No Accounts" "$OUT"; then
+        fail "Xcode ist von der Apple-ID abgemeldet. Xcode › Settings › Accounts › + und neu anmelden."
+    fi
+    if grep -q "No profiles for" "$OUT"; then
+        fail "Kein Profil. In Xcode einmal mit dem iPhone als Ziel ▶ drücken."
+    fi
+    local first
+    first=$(grep -m1 "error:" "$OUT" | sed 's/.*error: //' | cut -c1-140)
+    fail "Bauen fehlgeschlagen: ${first:-siehe ~/.citroen-auto/auto.log}"
+}
+
+log "Baue …"
+build_ios 'generic/platform=iOS' || build_failed
 [ -d "$APP_PATH" ] || fail "App nach dem Bauen nicht gefunden"
+
+# Kennt Apple das iPhone nicht (mehr), fehlt es im Profil und das iPhone lehnt die App ab.
+# Dann gezielt für dieses iPhone bauen: dabei meldet Xcode es bei Apple an.
+if ! in_profile; then
+    log "${NAME:-iPhone} fehlt im Profil, melde es bei Apple an …"
+    build_ios "platform=iOS,id=$UDID" || build_failed
+    in_profile || fail "${NAME:-iPhone} fehlt im Profil. In Xcode einmal mit dem iPhone als Ziel ▶ drücken."
+fi
 
 NEW_EXPIRES=0
 EXP_TEXT=$(security cms -D -i "$APP_PATH/embedded.mobileprovision" 2>/dev/null \
@@ -177,8 +216,18 @@ fi
 
 # ── 4. Aufs iPhone ──
 log "Installiere auf ${NAME:-iPhone} …"
-xcrun devicectl device install app --device "$UDID" "$APP_PATH" >> "$LOG" 2>&1 \
-    || fail "${NAME:-iPhone} nicht erreichbar. Gleiches WLAN, entsperrt? Nächster Versuch in 1 h."
+if ! xcrun devicectl device install app --device "$UDID" "$APP_PATH" > "$OUT" 2>&1; then
+    cat "$OUT" >> "$LOG"
+    if grep -q "0xe8008012" "$OUT"; then
+        fail "${NAME:-iPhone} fehlt im Profil. In Xcode einmal mit dem iPhone als Ziel ▶ drücken."
+    fi
+    if grep -qiE "Could not (find|locate)|not (found|connected|available)|timed out|unavailable|tunnel" "$OUT"; then
+        fail "${NAME:-iPhone} nicht erreichbar. Gleiches WLAN, entsperrt? Nächster Versuch in 1 h."
+    fi
+    REASON_TEXT=$(grep -m1 -E "NSLocalizedFailureReason|NSLocalizedRecoverySuggestion" "$OUT" | sed 's/.*= //' | cut -c1-140)
+    fail "Installieren fehlgeschlagen: ${REASON_TEXT:-siehe ~/.citroen-auto/auto.log}"
+fi
+cat "$OUT" >> "$LOG"
 
 LAST_COMMIT="$HEAD_COMMIT"
 EXPIRES="$NEW_EXPIRES"
