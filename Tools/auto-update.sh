@@ -221,7 +221,7 @@ if ! xcrun devicectl device install app --device "$UDID" "$APP_PATH" > "$OUT" 2>
     if grep -q "0xe8008012" "$OUT"; then
         fail "${NAME:-iPhone} fehlt im Profil. In Xcode einmal mit dem iPhone als Ziel ▶ drücken."
     fi
-    if grep -qiE "Could not (find|locate)|not (found|connected|available)|timed out|unavailable|tunnel" "$OUT"; then
+    if grep -qiE "Could not (find|locate)|not (found|connected|available)|timed out|unavailable|tunnel|usage assertion|error 4016" "$OUT"; then
         fail "${NAME:-iPhone} nicht erreichbar. Gleiches WLAN, entsperrt? Nächster Versuch in 1 h."
     fi
     REASON_TEXT=$(grep -m1 -E "NSLocalizedFailureReason|NSLocalizedRecoverySuggestion" "$OUT" | sed 's/.*= //' | cut -c1-140)
